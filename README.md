@@ -25,7 +25,7 @@ sudo apt install fasm mtools qemu-system-x86
 ./build.sh run
 ```
 
-The image is written to `IMG/minidos.img`. Any extra `BIN/*.COM` file is copied onto it.
+The image is written to `IMG/minidos.img`. Extra `BIN/*.COM` files are copied onto it, except `MINIMEM.COM`, which needs `MINIMEM=1 ./build.sh`.
 
 ## Shell commands
 
