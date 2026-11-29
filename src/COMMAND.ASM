@@ -353,7 +353,7 @@ c_copy:
 .loop:
     mov bx,si
     mov ah,3Fh
-    mov cx,1024
+    mov cx,512
     mov dx,buffer
     int 21h
     jc .bad
@@ -425,6 +425,6 @@ args rw 1
 dta rb 44
 fname rb 66
 line rb 130
-buffer rb 1024
+buffer rb 512
 rb 512
 stktop:

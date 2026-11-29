@@ -7,19 +7,22 @@ init:
     mov ax,cs
     mov ds,ax
     mov es,ax
-    mov ss,ax
-    mov sp,kstack
+    xor bx,bx
+    mov ss,bx
+    mov sp,7C00h
     cld
     mov di,bss
-    mov cx,kstack-bss
+    mov cx,kend-bss
     xor al,al
     rep stosb
     mov [drive],dl
     mov word [cached],-1
+    mov word [fatwin],100
+    mov word [hint],2
     int 12h
     shl ax,6
     mov [memtop],ax
-    mov word [free],KSEG+(kstack+15)/16
+    mov word [free],KSEG+(kend+15)/16
     xor ax,ax
     mov es,ax
     mov word [es:80h],int20
@@ -27,17 +30,6 @@ init:
     mov word [es:84h],int21
     mov [es:86h],cs
     sti
-    push cs
-    pop es
-    mov ax,1
-    mov bx,fat
-    mov cx,9
-@@: mov di,201h
-    call disk
-    jc die
-    inc ax
-    add bh,2
-    loop @b
     mov dx,shell
     mov ax,4B00h
     int 21h
@@ -319,19 +311,19 @@ flush:
     pop es
     cmp byte [dirty],0
     je .ok
-    mov ax,1
+    mov ax,[fatwin]
+    inc ax
     mov bx,fat
     mov di,301h
-.copy:
-    mov cx,9
+    mov cx,2
 @@: call disk
     jc .out
-    inc ax
+    add ax,9
+    call disk
+    jc .out
+    sub ax,8
     add bh,2
     loop @b
-    mov bx,fat
-    cmp ax,19
-    jb .copy
     mov byte [dirty],0
 .ok:
     clc
@@ -340,58 +332,122 @@ flush:
     popa
     ret
 
-fatget:
-    push bx
+fatptr:
+    push ax
+    push dx
     mov bx,ax
     shr bx,1
     add bx,ax
+    mov ax,[fatwin]
+    shl ax,9
+    mov dx,bx
+    sub dx,ax
+    cmp dx,1022
+    jbe .hit
+    call flush
+    jc .out
+    mov ax,bx
+    shr ax,9
+    cmp ax,7
+    jbe @f
+    mov ax,7
+@@: mov [fatwin],ax
+    mov dx,ax
+    shl dx,9
+    neg dx
+    add dx,bx
+    inc ax
+    push di
+    push es
+    push cs
+    pop es
+    mov bx,fat
+    mov di,201h
+    call disk
+    jc @f
+    inc ax
+    add bh,2
+    call disk
+@@: pop es
+    pop di
+    jnc .hit
+    mov word [fatwin],100
+    stc
+    jmp .out
+.hit:
+    mov bx,dx
+    add bx,fat
+    clc
+.out:
+    pop dx
+    pop ax
+    ret
+
+fatget:
+    push bx
+    call fatptr
+    jc .bad
     test al,1
-    mov ax,word [fat+bx]
+    mov ax,[bx]
     jz @f
     shr ax,4
 @@: and ax,0FFFh
+    pop bx
+    clc
+    ret
+.bad:
+    mov ax,1
     pop bx
     ret
 
 fatset:
     pusha
-    mov bx,ax
-    shr bx,1
-    add bx,ax
+    call fatptr
+    jc .out
     test al,1
     mov cx,0F000h
     jz @f
     shl dx,4
     mov cx,000Fh
-@@: and word [fat+bx],cx
+@@: and [bx],cx
     not cx
     and dx,cx
-    or word [fat+bx],dx
+    or [bx],dx
     mov byte [dirty],1
+.out:
     popa
     ret
 
 alloc:
     push cx
+    push di
+    mov cx,[hint]
+    mov di,2847
+.scan:
+    cmp cx,2849
+    jb @f
     mov cx,2
 @@: mov ax,cx
     call fatget
     test ax,ax
-    jz @f
+    jz .found
     inc cx
-    cmp cx,2849
-    jb @b
-    pop cx
+    dec di
+    jnz .scan
     mov ax,5
     stc
-    ret
-@@: mov ax,cx
+    jmp .out
+.found:
+    mov [hint],cx
+    mov ax,cx
     push dx
     mov dx,0FFFh
     call fatset
     pop dx
-    pop cx
     clc
+.out:
+    pop di
+    pop cx
     ret
 
 freechain:
@@ -1078,6 +1134,7 @@ files rb 4*HSIZE
 pat rb 11
 pat2 rb 11
 sec rb 512
-fat rb 4608
-rb 256
-kstack:
+fat rb 1024
+fatwin rw 1
+hint rw 1
+kend:
