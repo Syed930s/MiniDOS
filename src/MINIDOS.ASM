@@ -1,3 +1,19 @@
+macro pusha {
+    push ax cx dx bx sp bp si di
+}
+macro popa {
+    pop di si bp bx bx dx cx ax
+}
+macro shrn r,n {
+    repeat n
+    shr r,1
+    end repeat
+}
+macro shln r,n {
+    repeat n
+    shl r,1
+    end repeat
+}
 org 0
 KSEG equ 60h
 HSIZE equ 16
@@ -16,11 +32,34 @@ init:
     xor al,al
     rep stosb
     mov [drive],dl
+    push ds
+    xor ax,ax
+    mov ds,ax
+    mov si,7C0Dh
+    mov al,[si]
+    mov bx,[si+4]
+    mov cx,[si+6]
+    mov dl,[si+13]
+    pop ds
+    mov [spc],al
+    shr al,1
+    mov [shift],al
+    mov [rootent],bx
+    mov [heads],dl
+    mov ax,5
+    shrn bx,4
+    add ax,bx
+    mov [datalba],ax
+    sub cx,ax
+    mov ax,cx
+    mov cl,[shift]
+    shr ax,cl
+    add ax,2
+    mov [maxclus],ax
     mov word [cached],-1
-    mov word [fatwin],100
-    mov word [hint],2
     int 12h
-    shl ax,6
+    mov cl,6
+    shl ax,cl
     mov [memtop],ax
     mov word [free],KSEG+(kend+15)/16
     xor ax,ax
@@ -30,14 +69,26 @@ init:
     mov word [es:84h],int21
     mov [es:86h],cs
     sti
-    mov dx,shell
+    push cs
+    pop es
+    mov ax,1
+    mov bx,fat
+    mov di,201h
+    call disk
+    jc short @f
+    inc ax
+    add bh,2
+    call disk
+@@: jnc short @f
+    jmp die
+@@: mov dx,shell
     mov ax,4B00h
     int 21h
 die:
     mov si,badshell
 @@: lodsb
     test al,al
-    jz $
+    jz short $
     call putc
     jmp @b
 
@@ -56,9 +107,9 @@ int21:
     mov si,table
 .scan:
     cmp byte [si],0
-    je .bad
+    je short .bad
     cmp [si],ah
-    je .hit
+    je short .hit
     add si,3
     jmp .scan
 .bad:
@@ -73,7 +124,7 @@ int21:
     mov dx,[bp+14]
     call di
 .done:
-    jnc exit
+    jnc short exit
     mov [bp+18],ax
     or byte [bp+24],1
 exit:
@@ -109,7 +160,7 @@ f_puts:
 @@: mov al,[es:si]
     inc si
     cmp al,'$'
-    je @f
+    je short @f
     call putc
     jmp @b
 @@: clc
@@ -123,15 +174,15 @@ f_input:
     xor ax,ax
     int 16h
     cmp al,13
-    je .end
+    je short .end
     cmp al,8
-    je .bs
+    je short .bs
     cmp al,32
-    jb .key
+    jb short .key
     mov bl,[es:di]
     dec bl
     cmp cl,bl
-    jae .key
+    jae short .key
     mov bx,cx
     mov [es:di+bx+2],al
     inc cx
@@ -163,7 +214,7 @@ f_setdta:
 
 bcd:
     mov ah,al
-    shr ah,4
+    shrn ah,4
     and al,0Fh
     aad
     ret
@@ -211,11 +262,11 @@ f_chdir:
     mov si,dx
     mov ax,[es:si]
     cmp ax,'\'
-    je @f
+    je short @f
     cmp ax,'.'
-    je @f
+    je short @f
     test al,al
-    jz @f
+    jz short @f
     mov ax,3
     stc
     ret
@@ -241,26 +292,26 @@ disk:
     mov si,3
 .try:
     pusha
-    mov cl,18
+    mov cl,9
     div cl
     mov cl,ah
     inc cl
-    mov dh,0
-    shr al,1
-    adc dh,0
+    mov ah,0
+    div byte [heads]
     mov ch,al
+    mov dh,ah
     mov dl,[drive]
     mov ax,di
     int 13h
     popa
-    jnc .ok
+    jnc short .ok
     pusha
     xor ax,ax
     mov dl,[drive]
     int 13h
     popa
     dec si
-    jnz .try
+    jnz short .try
     stc
 .ok:
     popa
@@ -268,7 +319,7 @@ disk:
 
 readsec:
     cmp ax,[cached]
-    je .hit
+    je short .hit
     mov [cached],ax
     pusha
     push es
@@ -279,7 +330,7 @@ readsec:
     call disk
     pop es
     popa
-    jnc .out
+    jnc short .out
     mov word [cached],-1
     mov ax,1Fh
 .out:
@@ -299,7 +350,7 @@ writesec:
     call disk
     pop es
     popa
-    jnc @f
+    jnc short @f
     mov word [cached],-1
     mov ax,1Dh
 @@: ret
@@ -310,20 +361,20 @@ flush:
     push cs
     pop es
     cmp byte [dirty],0
-    je .ok
-    mov ax,[fatwin]
-    inc ax
-    mov bx,fat
+    je short .ok
+    mov ax,1
     mov di,301h
-    mov cx,2
-@@: call disk
-    jc .out
-    add ax,9
+.copy:
+    mov bx,fat
     call disk
-    jc .out
-    sub ax,8
+    jc short .out
+    inc ax
     add bh,2
-    loop @b
+    call disk
+    jc short .out
+    inc ax
+    cmp al,5
+    jb short .copy
     mov byte [dirty],0
 .ok:
     clc
@@ -332,129 +383,65 @@ flush:
     popa
     ret
 
-fatptr:
-    push ax
-    push dx
+fatget:
+    push bx
     mov bx,ax
     shr bx,1
     add bx,ax
-    mov ax,[fatwin]
-    shl ax,9
-    mov dx,bx
-    sub dx,ax
-    cmp dx,1022
-    jbe .hit
-    call flush
-    jc .out
-    mov ax,bx
-    shr ax,9
-    cmp ax,7
-    jbe @f
-    mov ax,7
-@@: mov [fatwin],ax
-    mov dx,ax
-    shl dx,9
-    neg dx
-    add dx,bx
-    inc ax
-    push di
-    push es
-    push cs
-    pop es
-    mov bx,fat
-    mov di,201h
-    call disk
-    jc @f
-    inc ax
-    add bh,2
-    call disk
-@@: pop es
-    pop di
-    jnc .hit
-    mov word [fatwin],100
-    stc
-    jmp .out
-.hit:
-    mov bx,dx
-    add bx,fat
-    clc
-.out:
-    pop dx
-    pop ax
-    ret
-
-fatget:
-    push bx
-    call fatptr
-    jc .bad
     test al,1
-    mov ax,[bx]
-    jz @f
-    shr ax,4
+    mov ax,word [fat+bx]
+    jz short @f
+    shrn ax,4
 @@: and ax,0FFFh
-    pop bx
-    clc
-    ret
-.bad:
-    mov ax,1
     pop bx
     ret
 
 fatset:
     pusha
-    call fatptr
-    jc .out
+    mov bx,ax
+    shr bx,1
+    add bx,ax
     test al,1
     mov cx,0F000h
-    jz @f
-    shl dx,4
+    jz short @f
+    shln dx,4
     mov cx,000Fh
-@@: and [bx],cx
+@@: and word [fat+bx],cx
     not cx
     and dx,cx
-    or [bx],dx
+    or word [fat+bx],dx
     mov byte [dirty],1
-.out:
     popa
     ret
 
 alloc:
     push cx
-    push di
-    mov cx,[hint]
-    mov di,2847
-.scan:
-    cmp cx,2849
-    jb @f
     mov cx,2
 @@: mov ax,cx
     call fatget
     test ax,ax
-    jz .found
+    jz short @f
     inc cx
-    dec di
-    jnz .scan
+    cmp cx,[maxclus]
+    jb short @b
+    pop cx
     mov ax,5
     stc
-    jmp .out
-.found:
-    mov [hint],cx
-    mov ax,cx
+    ret
+@@: mov ax,cx
     push dx
     mov dx,0FFFh
     call fatset
     pop dx
-    clc
-.out:
-    pop di
     pop cx
+    clc
     ret
 
 freechain:
     cmp ax,2
-    jb @f
+    jb short @f
     cmp ax,0FF0h
-    jae @f
+    jae short @f
     mov bx,ax
     call fatget
     xchg ax,bx
@@ -476,30 +463,30 @@ parse:
     mov di,pat
     mov cl,8
     cmp byte [si+1],':'
-    jne @f
+    jne short @f
     add si,2
 @@: cmp byte [si],'\'
-    jne .next
+    jne short .next
     inc si
 .next:
     lodsb
     cmp al,' '
-    jbe .end
+    jbe short .end
     cmp al,'.'
-    jne @f
+    jne short @f
     mov di,pat+8
     mov cx,3
     jmp .next
 @@: cmp al,'*'
-    jne @f
+    jne short @f
     mov al,'?'
     rep stosb
     jmp .next
 @@: jcxz .next
     cmp al,'a'
-    jb @f
+    jb short @f
     cmp al,'z'
-    ja @f
+    ja short @f
     sub al,32
 @@: stosb
     dec cx
@@ -519,37 +506,37 @@ userparse:
 
 dirent:
     mov ax,cx
-    shr ax,4
-    add ax,19
+    shrn ax,4
+    add ax,5
     call readsec
     mov di,cx
     and di,15
-    shl di,5
+    shln di,5
     lea di,[di+sec]
     ret
 
 find:
-    cmp cx,224
-    jae .none
+    cmp cx,[rootent]
+    jae short .none
     call dirent
-    jc .out
+    jc short .out
     mov al,[di]
     test al,al
-    jz .none
+    jz short .none
     cmp al,0E5h
-    je .next
+    je short .next
     test byte [di+11],8
-    jnz .next
+    jnz short .next
     xor bx,bx
 .cmp:
     mov al,[pat+bx]
     cmp al,'?'
-    je @f
+    je short @f
     cmp al,[di+bx]
-    jne .next
+    jne short .next
 @@: inc bx
     cmp bl,11
-    jb .cmp
+    jb short .cmp
     clc
 .out:
     ret
@@ -565,11 +552,11 @@ newhandle:
     mov si,files
     mov ax,5
 @@: cmp byte [si],0
-    je @f
+    je short @f
     add si,HSIZE
     inc ax
     cmp ax,9
-    jb @b
+    jb short @b
     mov ax,4
     stc
 @@: ret
@@ -578,11 +565,11 @@ handle:
     mov si,bx
     sub si,5
     cmp si,4
-    jae .bad
-    shl si,4
+    jae short .bad
+    shln si,4
     add si,files
     cmp byte [si],0
-    je .bad
+    je short .bad
     clc
     ret
 .bad:
@@ -592,7 +579,7 @@ handle:
 
 openent:
     call newhandle
-    jc .out
+    jc short .out
     mov [bp+18],ax
     mov word [si],1
     mov [si+2],cx
@@ -613,9 +600,9 @@ f_open:
 openpat:
     xor cx,cx
     call find
-    jc @f
+    jc short @f
     test byte [di+11],10h
-    jz openent
+    jz short openent
     mov ax,5
     stc
 @@: ret
@@ -628,16 +615,16 @@ f_create:
     push cs
     pop es
     repne scasb
-    je .badname
+    je short .badname
     cmp byte [pat],' '
-    je .badname
+    je short .badname
     call newhandle
-    jc .out
+    jc short .out
     xor cx,cx
     call find
-    jc .free
+    jc short .free
     test byte [di+11],11h
-    jnz .badname
+    jnz short .badname
     mov ax,[di+26]
     call freechain
     jmp .make
@@ -649,14 +636,14 @@ f_create:
 .free:
     xor cx,cx
 @@: call dirent
-    jc .out
+    jc short .out
     cmp byte [di],0
-    je .make
+    je short .make
     cmp byte [di],0E5h
-    je .make
+    je short .make
     inc cx
-    cmp cx,224
-    jb @b
+    cmp cx,[rootent]
+    jb short @b
     jmp .badname
 .make:
     push cx
@@ -675,19 +662,19 @@ f_create:
     pop cx
     mov byte [di+11],20h
     call writesec
-    jc .out
+    jc short .out
     call flush
-    jc .out
+    jc short .out
     jmp openent
 
 f_close:
     call handle
-    jc .out
+    jc short .out
     test byte [si],2
-    jz .free
+    jz short .free
     mov cx,[si+2]
     call dirent
-    jc .out
+    jc short .out
     mov ax,[si+4]
     mov [di+26],ax
     mov ax,[si+6]
@@ -695,9 +682,9 @@ f_close:
     mov ax,[si+8]
     mov [di+30],ax
     call writesec
-    jc .out
+    jc short .out
     call flush
-    jc .out
+    jc short .out
 .free:
     mov byte [si],0
     clc
@@ -710,17 +697,23 @@ getclus:
     push dx
     mov ax,[si+10]
     mov dx,[si+12]
-    shr ax,9
-    shl dx,7
+    mov al,ah
+    mov ah,0
+    shr ax,1
+    mov dh,dl
+    mov dl,0
+    shr dx,1
     or ax,dx
+    mov cl,[shift]
+    shr ax,cl
     mov cx,ax
     mov ax,[si+4]
     cmp ax,2
-    jae .walk
+    jae short .walk
     cmp byte [wr],1
-    jne .fail
+    jne short .fail
     call alloc
-    jc .out
+    jc short .out
     mov [si+4],ax
 .walk:
     jcxz .ok
@@ -728,13 +721,13 @@ getclus:
     mov bx,ax
     call fatget
     cmp ax,2
-    jb .fail
+    jb short .fail
     cmp ax,0FF8h
-    jb .step
+    jb short .step
     cmp byte [wr],1
-    jne .fail
+    jne short .fail
     call alloc
-    jc .out
+    jc short .out
     mov dx,ax
     xchg ax,bx
     call fatset
@@ -755,18 +748,39 @@ getclus:
 transfer:
     xor bx,bx
 .loop:
-    jcxz .end
+    test cx,cx
+    jnz short ..n1
+    jmp .end
+..n1:
     call getclus
-    jc .end
-    add ax,31
+    jnc short ..n2
+    jmp .end
+..n2:
+    sub ax,2
+    push cx
+    mov cl,[shift]
+    shl ax,cl
+    mov dx,[si+10]
+    mov dl,dh
+    mov dh,0
+    shr dx,1
+    mov cl,[spc]
+    dec cl
+    and dl,cl
+    pop cx
+    add al,dl
+    adc ah,0
+    add ax,[datalba]
     call readsec
-    jc .end
+    jnc short ..n3
+    jmp .end
+..n3:
     mov dx,[si+10]
     and dx,511
     mov ax,512
     sub ax,dx
     cmp ax,cx
-    jbe @f
+    jbe short @f
     mov ax,cx
 @@: pusha
     push ds
@@ -778,7 +792,7 @@ transfer:
     add di,bx
     mov es,[useg]
     cmp byte [wr],1
-    jne @f
+    jne short @f
     xchg si,di
     push es
     push ds
@@ -793,17 +807,23 @@ transfer:
     add [si+10],ax
     adc word [si+12],0
     cmp byte [wr],1
-    jne .loop
+    je short ..n4
+    jmp .loop
+..n4:
     call writesec
-    jc .end
+    jc short .end
     or byte [si],2
     mov ax,[si+10]
     mov dx,[si+12]
     cmp dx,[si+8]
-    jb .loop
-    ja @f
+    jae short ..n5
+    jmp .loop
+..n5:
+    ja short @f
     cmp ax,[si+6]
-    jbe .loop
+    ja short ..n6
+    jmp .loop
+..n6:
 @@: mov [si+6],ax
     mov [si+8],dx
     jmp .loop
@@ -823,10 +843,14 @@ readh:
     mov dx,[si+8]
     sub ax,[si+10]
     sbb dx,[si+12]
-    jc .eof
-    jnz transfer
+    jc short .eof
+    jz short ..n7
+    jmp transfer
+..n7:
     cmp ax,cx
-    jae transfer
+    jb short ..n8
+    jmp transfer
+..n8:
     mov cx,ax
     jmp transfer
 .eof:
@@ -835,7 +859,7 @@ readh:
 
 f_read:
     call handle
-    jc @f
+    jc short @f
     call userbuf
     call readh
     mov [bp+18],ax
@@ -845,7 +869,7 @@ f_read:
 f_write:
     dec bx
     cmp bx,2
-    jae .file
+    jae short .file
     mov es,[bp+2]
     mov si,dx
     mov [bp+18],cx
@@ -860,7 +884,7 @@ f_write:
 .file:
     inc bx
     call handle
-    jc @f
+    jc short @f
     call userbuf
     mov byte [wr],1
     call transfer
@@ -874,20 +898,20 @@ f_delete:
     mov byte [hits],0
 .next:
     call find
-    jc .end
+    jc short .end
     test byte [di+11],11h
-    jnz @f
+    jnz short @f
     mov ax,[di+26]
     call freechain
     mov byte [di],0E5h
     call writesec
-    jc .out
+    jc short .out
     inc byte [hits]
 @@: inc cx
     jmp .next
 .end:
     call flush
-    jc .out
+    jc short .out
     cmp byte [hits],1
     mov ax,2
 .out:
@@ -907,16 +931,16 @@ f_rename:
     rep movsb
     xor cx,cx
     call find
-    jnc .deny
+    jnc short .deny
     mov di,pat2
     mov cx,11
     mov al,'?'
     repne scasb
-    je .deny
+    je short .deny
     call userparse
     xor cx,cx
     call find
-    jc .out
+    jc short .out
     mov si,pat2
     mov cx,11
     push cs
@@ -949,7 +973,7 @@ f_findnext:
     mov cx,[es:si+1]
     call find
     mov ax,12h
-    jc .out
+    jc short .out
     inc cx
     les bx,dword [dta]
     mov [es:bx+12],cx
@@ -969,18 +993,18 @@ f_findnext:
 .name:
     lodsb
     cmp al,' '
-    je @f
+    je short @f
     stosb
 @@: loop .name
     cmp byte [si],' '
-    je .term
+    je short .term
     mov al,'.'
     stosb
     mov cl,3
 .ext:
     lodsb
     cmp al,' '
-    je .term
+    je short .term
     stosb
     loop .ext
 .term:
@@ -993,19 +1017,27 @@ f_findnext:
 f_exec:
     call userparse
     call openpat
-    jc .out
+    jnc short ..n9
+    jmp .out
+..n9:
     mov bx,[bp+18]
     call handle
     mov ax,5
     cmp word [si+8],0
-    jne .abort
+    je short ..n10
+    jmp .abort
+..n10:
     cmp word [si+6],0FE00h
-    ja .abort
+    jbe short ..n11
+    jmp .abort
+..n11:
     mov ax,[memtop]
     sub ax,[free]
     cmp ax,1000h
     mov ax,8
-    jb .abort
+    jae short ..n12
+    jmp .abort
+..n12:
     mov ax,[free]
     mov [useg],ax
     mov word [uoff],100h
@@ -1016,7 +1048,9 @@ f_exec:
     mov byte [si],0
     cmp ax,cx
     mov ax,1Eh
-    jne .out_c
+    je short ..n13
+    jmp .out_c
+..n13:
     mov es,[useg]
     xor ax,ax
     xor di,di
@@ -1054,7 +1088,8 @@ f_exec:
     sti
     mov word [ss:0FFFEh],0
     push ax
-    push 100h
+    mov bx,100h
+    push bx
     mov ds,ax
     xor ax,ax
     retf
@@ -1068,7 +1103,9 @@ f_exec:
 f_exit:
     mov es,[cur]
     cmp word [es:16h],0
-    je die
+    jne short ..n14
+    jmp die
+..n14:
     mov ax,[es:0Eh]
     mov [free],ax
     mov ax,[es:10h]
@@ -1135,6 +1172,10 @@ pat rb 11
 pat2 rb 11
 sec rb 512
 fat rb 1024
-fatwin rw 1
-hint rw 1
+rootent rw 1
+datalba rw 1
+maxclus rw 1
+spc rb 1
+shift rb 1
+heads rb 1
 kend:

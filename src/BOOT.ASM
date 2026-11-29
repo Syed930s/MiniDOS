@@ -1,4 +1,37 @@
+macro pusha {
+    push ax cx dx bx sp bp si di
+}
+macro popa {
+    pop di si bp bx bx dx cx ax
+}
+macro shrn r,n {
+    repeat n
+    shr r,1
+    end repeat
+}
 org 7C00h
+
+match =KB, KB { KB equ 360 }
+
+if KB = 180
+    SPC=1
+    ROOTENT=64
+    TOTAL=360
+    MEDIA=0FCh
+    HEADS=1
+else
+    SPC=2
+    ROOTENT=112
+    TOTAL=720
+    MEDIA=0FDh
+    HEADS=2
+end if
+
+FATSZ=2
+SPT=9
+ROOTLBA=1+2*FATSZ
+ROOTSECS=ROOTENT/16
+DATALBA=ROOTLBA+ROOTSECS
 ROOT equ 7E00h
 FAT equ 9A00h
 KSEG equ 60h
@@ -7,12 +40,12 @@ jmp short start
 nop
 db "MiniDOS "
 dw 512
-db 1
+db SPC
 dw 1
 db 2
-dw 224,2880
-db 0F0h
-dw 9,18,2
+dw ROOTENT,TOTAL
+db MEDIA
+dw FATSZ,SPT,HEADS
 dd 0,0
 drive db 0
 db 0,29h
@@ -33,32 +66,32 @@ main:
     mov [drive],dl
     mov si,msg
     call print
-    mov ax,19
+    mov ax,ROOTLBA
     mov bx,ROOT
-    mov cx,14
+    mov cx,ROOTSECS
 @@: call read
     inc ax
     add bh,2
     loop @b
     mov ax,1
     mov bx,FAT
-    mov cl,9
+    mov cl,FATSZ
 @@: call read
     inc ax
     add bh,2
     loop @b
     mov di,ROOT
-    mov dx,224
+    mov dx,ROOTENT
 find:
     mov si,name
     mov cl,11
     push di
     repe cmpsb
     pop di
-    je found
+    je short found
     add di,32
     dec dx
-    jnz find
+    jnz short find
 fail:
     mov si,emsg
     call print
@@ -66,28 +99,35 @@ fail:
     int 16h
     int 19h
 found:
+    mov ax,KSEG
+    mov es,ax
     mov ax,[di+26]
-    push KSEG
-    pop es
 ldfile:
     push ax
-    add ax,31
-    xor bx,bx
+    sub ax,2
+    if SPC=2
+    shl ax,1
+    end if
+    add ax,DATALBA
+    mov cx,SPC
+@@: xor bx,bx
     call read
-    mov ax,es
-    add ax,32
-    mov es,ax
+    inc ax
+    mov bx,es
+    add bx,32
+    mov es,bx
+    loop @b
     pop ax
     mov bx,ax
     shr bx,1
     add bx,ax
     test al,1
     mov ax,[bx+FAT]
-    jz @f
-    shr ax,4
+    jz short @f
+    shrn ax,4
 @@: and ax,0FFFh
     cmp ax,0FF8h
-    jb ldfile
+    jb short ldfile
     mov dl,[drive]
     jmp KSEG:0
 
@@ -96,26 +136,27 @@ read:
     mov di,3
 .try:
     pusha
-    mov cl,18
+    mov cl,SPT
     div cl
     mov cl,ah
     inc cl
-    mov dh,0
-    shr al,1
-    adc dh,0
+    mov ah,0
+    mov dh,HEADS
+    div dh
     mov ch,al
+    mov dh,ah
     mov dl,[drive]
     mov ax,201h
     int 13h
     popa
-    jnc .ok
+    jnc short .ok
     pusha
     xor ax,ax
     mov dl,[drive]
     int 13h
     popa
     dec di
-    jnz .try
+    jnz short .try
     jmp fail
 .ok:
     popa
@@ -124,7 +165,7 @@ read:
 print:
     lodsb
     test al,al
-    jz .done
+    jz short .done
     mov ah,0Eh
     mov bx,7
     int 10h
